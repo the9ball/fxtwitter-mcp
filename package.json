@@ -1,0 +1,37 @@
+{
+  "name": "fxtwitter-mcp",
+  "version": "1.0.0",
+  "description": "Remote MCP server for the FxTwitter API on Cloudflare Workers and Hono",
+  "type": "module",
+  "license": "MIT",
+  "author": "Tomoya Ogawa",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "types": "wrangler types",
+    "types:check": "wrangler types --check",
+    "deploy:dry-run": "wrangler deploy --dry-run",
+    "deploy": "wrangler deploy",
+    "check": "npm run types:check && npm run typecheck && npm test && npm run deploy:dry-run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.0.0",
+    "agents": "0.22.0",
+    "hono": "4.13.5",
+    "zod": "4.5.4"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.1.2",
+    "@modelcontextprotocol/client": "2.0.0",
+    "@msw/cloudflare": "0.0.1",
+    "@types/node": "24.13.3",
+    "msw": "2.15.0",
+    "typescript": "7.0.2",
+    "vitest": "4.1.11",
+    "wrangler": "4.127.1"
+  }
+}
