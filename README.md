@@ -1,11 +1,11 @@
 # fxtwitter-mcp
 
-[FxTwitter / FxEmbed API](https://docs.fxembed.com/api/introduction/) を Model Context Protocol（MCP）から利用する、Cloudflare Workers + Hono製のリモートMCPサーバーです。
+[FxTwitter / FxEmbed API](https://docs.fxembed.com/api/introduction/) を使って、公開Xポストと添付メディアの情報を取得する読み取り専用のリモートMCPサーバーです。Cloudflare Workers + Honoで動きます。
 
-FxTwitter API v2の読み取り系GET APIを16個のMCPツールとして公開します。MCPエンドポイントはステートレスなStreamable HTTPで、認証はありません。
+公開ツールは `get_post` と `get_post_media` の2つです。MCPエンドポイントはステートレスなStreamable HTTPで、認証はありません。
 
 > [!IMPORTANT]
-> このプロジェクトはFxTwitter / FxEmbedの非公式クライアントです。公開デプロイすると、URLを知っている第三者も上流APIを呼び出せます。必要に応じてCloudflare Accessや独自認証を追加してください。
+> このプロジェクトはFxTwitter / FxEmbedの非公式クライアントです。公開デプロイすると、URLを知っている第三者も上流APIを呼び出せます。上流呼び出しはRate Limiting bindingで制限していますが、不審な利用が続く場合はCloudflare Accessや独自認証を追加してください。
 
 ## 構成
 
@@ -26,28 +26,24 @@ FxTwitter API v2の読み取り系GET APIを16個のMCPツールとして公開�
 
 ## MCPツール
 
-すべて読み取り専用・非破壊・冪等なツールです。
+どちらも読み取り専用・非破壊・冪等なツールで、引数は公開Xポストの `url` だけです。
 
-| ツール | FxTwitter API |
+| ツール | 返す内容 |
 | --- | --- |
-| `get_post` | 投稿を取得 |
-| `list_post_reposters` | 投稿をリポストしたユーザーを取得 |
-| `list_post_quotes` | 引用投稿を取得 |
-| `get_thread` | スレッドを展開して取得 |
-| `get_conversation` | スレッドと返信を取得 |
-| `list_user_statuses` | ユーザーの投稿を取得 |
-| `list_user_articles` | ユーザーの記事を取得 |
-| `get_user_about` | About Account統計を取得 |
-| `list_user_media` | ユーザーのメディア投稿を取得 |
-| `list_user_followers` | フォロワーを取得 |
-| `list_user_following` | フォロー中ユーザーを取得 |
-| `get_user_profile` | プロフィールを取得 |
-| `search_posts` | 投稿を検索 |
-| `search_users` | ユーザーを検索 |
-| `get_typeahead` | 検索候補を取得 |
-| `get_trends` | トレンドを取得 |
+| `get_post` | 本文、投稿者（ID・名前・スクリーンネーム）、投稿日時、言語、返信先、反応数、メディア件数 |
+| `get_post_media` | 画像・動画・GIFのURL、サムネイルURL、サイズ、代替テキスト、動画の長さ |
 
-カーソルが返るAPIは自動で全ページを取得しません。レスポンスの `cursor.bottom` を次の呼び出しの `cursor` に指定してください。
+- リンク先やメディア本体は取得しません。動画はURLまでです。
+- 取得に成功しても、そのポストが現在も公開されている保証はありません。非公開・削除・閲覧制限が後から分かった場合は、その情報を使わないでください。
+- 投稿検索・ユーザー検索は公式APIの復旧後に再検討します。
+
+### 受け付けるURL
+
+`https://x.com/{user}/status/{id}` 形式の標準投稿URLだけを受け付けます。
+
+- ホストは `x.com` と `twitter.com` だけです（`www.` や `mobile.` は受け付けません）。
+- URLの正規化前に生の文字列で形式を確認し、ユーザー情報（`user@`）、明示ポート（`:443` を含む）、`/photo/1` などの余分なパス、`..` や連続スラッシュ、パーセントエンコードされたパスを拒否します。
+- IDは半角数字だけを取り出し、クエリとフラグメントは上流へ送りません。
 
 ## ローカル実行
 
@@ -83,17 +79,18 @@ npm run deploy:dry-run
 npm run check
 ```
 
-テストではURLエンコード、タイムアウト、JSON不正、5 MiB上限、APIエラー、全16ツールのルーティング、MCPツール一覧、Origin検証をCloudflare Workersランタイム上で確認します。外部API通信はモックされます。
+テストではURLの検証、タイムアウト、JSON不正、5 MiB上限、本文コード失敗、ID不一致、tombstone、レート超過、レート制限の設定漏れと失敗、ログ内容、MCPツール一覧、Origin検証をCloudflare Workersランタイム上で確認します。外部API通信はモックされます。
 
 ## 制限と安全対策
 
-- 上流は `https://api.fxtwitter.com` に固定しています。
+- 上流は `https://api.fxtwitter.com/2/status/{id}` に固定しています。クエリは付けません。
+- Cookie・認証情報は送らず、リダイレクトは追いません。
+- HTTP 200、JSONの `code === 200`、`status.type === "status"`、`status.id` の文字列完全一致、`provider === "twitter"`、投稿者の `protected === false` をすべて確認します。本文（空文字は可）・URL・日時・投稿者のIDとスクリーンネームが欠けている場合も含め、欠落・不一致・tombstoneは失敗として返します。
 - FxTwitterが要求する識別用User-Agentを送信します。
-- パス要素とクエリはURL APIでエンコードし、任意URLへのアクセスは受け付けません。
-- 上流リクエストは10秒でタイムアウトします。
-- 上流レスポンスは5 MiBまで読み込みます。
+- 上流リクエストは10秒でタイムアウトし、レスポンスは5 MiBまで読み込みます。
+- 上流を呼ぶ直前にWorkersのRate Limiting binding（`FXTWITTER_RATE_LIMITER`）で、拠点ごとに共通キー `fxtwitter-upstream` で毎分30件に制限します。bindingがないときや確認に失敗したときは、上流を呼ばずにエラーを返します。Rate Limiting bindingはCloudflareの拠点ごとに数える近似値なので、全体での厳密な上限ではありません。値は `wrangler.jsonc` で変更できます。
+- ログには投稿URL・ID・本文・メディアURL・生のリクエストを残さず、ツール名・結果区分・所要時間だけを出力します。リクエストURLなどを記録するWorkers LogsのInvocation Logsは `wrangler.jsonc` で無効にしています。例外時のログも固定の内容だけです。
 - FxTwitter APIのレート制限や利用条件に従ってください。
-- 検索結果などはMCPへ整形せず、上流JSONをそのまま返します。
 
 ## ライセンス
 

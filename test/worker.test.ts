@@ -1,27 +1,67 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import worker from "../src/index";
 import { TOOL_NAMES } from "../src/mcp";
+import { allowAllRateLimiter, POST_ID, POST_URL, statusPayload, tombstonePayload } from "./fixtures";
 import { network } from "./network";
 
-const workerFetch: typeof fetch = async (input, init) => {
-  const source = new Request(input, init);
-  const headers = new Headers(source.headers);
-  headers.set("Host", new URL(source.url).host);
-  const request = new Request(source, { headers });
-  return worker.fetch(request);
+const STATUS_API_URL = `https://api.fxtwitter.com/2/status/${POST_ID}`;
+
+const DEFAULT_ENV: Partial<Env> = {
+  FXTWITTER_RATE_LIMITER: allowAllRateLimiter as unknown as RateLimit,
 };
 
-async function createClient(): Promise<Client> {
+function createWorkerFetch(env: Partial<Env> = DEFAULT_ENV): typeof fetch {
+  return async (input, init) => {
+    const source = new Request(input, init);
+    const headers = new Headers(source.headers);
+    headers.set("Host", new URL(source.url).host);
+    const request = new Request(source, { headers });
+    return worker.fetch(request, env as Env);
+  };
+}
+
+async function createClient(env: Partial<Env> = DEFAULT_ENV): Promise<Client> {
   const client = new Client({ name: "fxtwitter-mcp-test", version: "1.0.0" });
   const transport = new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
-    fetch: workerFetch,
+    fetch: createWorkerFetch(env),
   });
   await client.connect(transport);
   return client;
 }
+
+async function callTool(
+  name: string,
+  args: Record<string, unknown>,
+  env: Partial<Env> = DEFAULT_ENV,
+): Promise<{ isError: boolean; text: string }> {
+  const client = await createClient(env);
+  try {
+    const result = await client.callTool({ name, arguments: args });
+    const first = result.content[0];
+    return {
+      isError: result.isError === true,
+      text: first?.type === "text" ? first.text : "",
+    };
+  } finally {
+    await client.close();
+  }
+}
+
+function serveStatus(body: Record<string, unknown>, requested: string[] = []): void {
+  network.use(
+    http.get(/^https:\/\/api\.fxtwitter\.com\//, ({ request }) => {
+      requested.push(request.url);
+      return HttpResponse.json(body);
+    }),
+  );
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("Hono routes", () => {
   it("returns service metadata from the root route", async () => {
@@ -31,10 +71,10 @@ describe("Hono routes", () => {
     expect(await response.json()).toEqual({
       name: "fxtwitter-mcp",
       version: "1.0.0",
-      description: "Remote MCP server for the FxTwitter API",
+      description: "Read-only MCP server for public X posts and their media, via the FxTwitter API",
       mcp_endpoint: "/mcp",
       health_endpoint: "/health",
-      tool_count: 16,
+      tool_count: 2,
       authentication: "none",
       upstream: "https://api.fxtwitter.com",
     });
@@ -75,12 +115,13 @@ describe("Hono routes", () => {
 });
 
 describe("MCP interface", () => {
-  it("advertises all 16 read-only tools", async () => {
+  it("advertises only get_post and get_post_media as read-only tools", async () => {
     const client = await createClient();
     try {
       const { tools } = await client.listTools();
 
-      expect(tools.map((tool) => tool.name)).toEqual(TOOL_NAMES);
+      expect(tools.map((tool) => tool.name)).toEqual(["get_post", "get_post_media"]);
+      expect(TOOL_NAMES).toEqual(["get_post", "get_post_media"]);
       for (const tool of tools) {
         expect(tool.annotations).toMatchObject({
           readOnlyHint: true,
@@ -94,142 +135,136 @@ describe("MCP interface", () => {
     }
   });
 
-  it("maps every tool to the expected FxTwitter v2 request", async () => {
-    const requestedUrls: string[] = [];
-    network.use(
-      http.get(/^https:\/\/api\.fxtwitter\.com\//, ({ request }) => {
-        requestedUrls.push(request.url);
-        return HttpResponse.json({ code: 200, ok: true });
-      }),
-    );
+  it("returns the text, author and date from get_post", async () => {
+    const requested: string[] = [];
+    serveStatus(statusPayload(), requested);
 
-    const cases = [
-      {
-        name: "get_post",
-        arguments: { post_id: "1234567890", include_about_account: true, lang: "ja" },
-        url: "https://api.fxtwitter.com/2/status/1234567890?about_account=1&lang=ja",
-      },
-      {
-        name: "list_post_reposters",
-        arguments: { post_id: "1234567890", count: 2, cursor: "next" },
-        url: "https://api.fxtwitter.com/2/status/1234567890/reposts?count=2&cursor=next",
-      },
-      {
-        name: "list_post_quotes",
-        arguments: { post_id: "1234567890", count: 3, lang: "en" },
-        url: "https://api.fxtwitter.com/2/status/1234567890/quotes?count=3&lang=en",
-      },
-      {
-        name: "get_thread",
-        arguments: { post_id: "1234567890", include_about_account: true },
-        url: "https://api.fxtwitter.com/2/thread/1234567890?about_account=1",
-      },
-      {
-        name: "get_conversation",
-        arguments: { post_id: "1234567890", ranking_mode: "recency", cursor: "next" },
-        url: "https://api.fxtwitter.com/2/conversation/1234567890?ranking_mode=recency&cursor=next",
-      },
-      {
-        name: "list_user_statuses",
-        arguments: {
-          handle: "@example",
-          count: 4,
-          since: 1_700_000_000,
-          include_replies: true,
-          group_threads: true,
-        },
-        url: "https://api.fxtwitter.com/2/profile/example/statuses?count=4&since=1700000000&with_replies=1&groupthreads=1",
-      },
-      {
-        name: "list_user_articles",
-        arguments: { handle: "example", count: 5, lang: "ja" },
-        url: "https://api.fxtwitter.com/2/profile/example/articles?count=5&lang=ja",
-      },
-      {
-        name: "get_user_about",
-        arguments: { handle: "example" },
-        url: "https://api.fxtwitter.com/2/profile/example/about",
-      },
-      {
-        name: "list_user_media",
-        arguments: { handle: "example", cursor: "next" },
-        url: "https://api.fxtwitter.com/2/profile/example/media?cursor=next",
-      },
-      {
-        name: "list_user_followers",
-        arguments: { handle: "example", count: 6 },
-        url: "https://api.fxtwitter.com/2/profile/example/followers?count=6",
-      },
-      {
-        name: "list_user_following",
-        arguments: { handle: "example", count: 7 },
-        url: "https://api.fxtwitter.com/2/profile/example/following?count=7",
-      },
-      {
-        name: "get_user_profile",
-        arguments: { handle: "id:783214", include_about_account: true },
-        url: "https://api.fxtwitter.com/2/profile/id%3A783214?about_account=1",
-      },
-      {
-        name: "search_posts",
-        arguments: { query: "hello world", feed: "top", count: 8, lang: "ja" },
-        url: "https://api.fxtwitter.com/2/search?q=hello+world&feed=top&count=8&lang=ja",
-      },
-      {
-        name: "search_users",
-        arguments: { query: "Oga Tomo", count: 9 },
-        url: "https://api.fxtwitter.com/2/search/users?q=Oga+Tomo&count=9",
-      },
-      {
-        name: "get_typeahead",
-        arguments: { query: "cloud", result_types: ["users", "topics"], source: "search_box" },
-        url: "https://api.fxtwitter.com/2/typeahead?q=cloud&result_type=users%2Ctopics&src=search_box",
-      },
-      {
-        name: "get_trends",
-        arguments: { count: 10 },
-        url: "https://api.fxtwitter.com/2/trends?count=10",
-      },
-    ] as const;
+    const result = await callTool("get_post", {
+      url: `https://twitter.com/example/status/${POST_ID}?s=20#frag`,
+    });
 
-    const client = await createClient();
-    try {
-      for (const testCase of cases) {
-        const result = await client.callTool({
-          name: testCase.name,
-          arguments: testCase.arguments,
-        });
-        expect(result.isError).not.toBe(true);
-      }
-    } finally {
-      await client.close();
-    }
-
-    expect(requestedUrls).toEqual(cases.map((testCase) => testCase.url));
+    expect(requested).toEqual([STATUS_API_URL]);
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.text)).toMatchObject({
+      id: POST_ID,
+      url: POST_URL,
+      text: "Hello world",
+      created_at: "Mon Dec 28 12:00:00 +0000 2026",
+      created_timestamp: 1_798_459_200,
+      author: { id: "783214", name: "Example", screen_name: "example" },
+      counts: { replies: 1, reposts: 2, quotes: 3, likes: 4, bookmarks: 5, views: 6 },
+      media_count: 3,
+    });
   });
 
-  it("surfaces an FxTwitter payload error as an MCP tool error", async () => {
-    network.use(
-      http.get("https://api.fxtwitter.com/2/status/1234567890", () =>
-        HttpResponse.json({ code: 404, message: "Not found" }),
-      ),
+  it("returns media URLs, thumbnails and alt text from get_post_media", async () => {
+    const requested: string[] = [];
+    serveStatus(statusPayload(), requested);
+
+    const result = await callTool("get_post_media", { url: POST_URL });
+
+    expect(requested).toEqual([STATUS_API_URL]);
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.text)).toMatchObject({
+      id: POST_ID,
+      media: [
+        {
+          type: "photo",
+          url: "https://pbs.twimg.com/media/photo.jpg",
+          thumbnail_url: null,
+          width: 1200,
+          height: 800,
+          alt_text: "A photo",
+          duration: null,
+        },
+        {
+          type: "video",
+          url: "https://video.twimg.com/video.mp4",
+          thumbnail_url: "https://pbs.twimg.com/thumb.jpg",
+          width: 1280,
+          height: 720,
+          alt_text: null,
+          duration: 12.5,
+        },
+        {
+          type: "gif",
+          url: "https://video.twimg.com/gif.mp4",
+          thumbnail_url: "https://pbs.twimg.com/gif.jpg",
+        },
+      ],
+    });
+  });
+
+  it.each([
+    ["an API error code", { code: 404, message: "Not found" }, "did not return code 200"],
+    ["a different post ID", statusPayload({ id: "999" }), "different post ID"],
+    ["a tombstone", tombstonePayload(), "not available as a public status"],
+  ])("returns a tool error for %s", async (_name, body, message) => {
+    serveStatus(body);
+
+    for (const tool of TOOL_NAMES) {
+      const result = await callTool(tool, { url: POST_URL });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain(message);
+    }
+  });
+
+  it("rejects a non-standard URL without calling upstream", async () => {
+    const requested: string[] = [];
+    serveStatus(statusPayload(), requested);
+
+    const result = await callTool("get_post", {
+      url: `https://x.com/example/status/${POST_ID}/photo/1`,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(requested).toEqual([]);
+  });
+
+  it("returns a tool error when the rate limit is exceeded", async () => {
+    const requested: string[] = [];
+    serveStatus(statusPayload(), requested);
+    const limiter = { limit: vi.fn(async () => ({ success: false })) };
+
+    const result = await callTool(
+      "get_post",
+      { url: POST_URL },
+      { FXTWITTER_RATE_LIMITER: limiter as unknown as RateLimit },
     );
 
-    const client = await createClient();
-    try {
-      const result = await client.callTool({
-        name: "get_post",
-        arguments: { post_id: "1234567890" },
-      });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Rate limit exceeded");
+    expect(limiter.limit).toHaveBeenCalledWith({ key: "fxtwitter-upstream" });
+    expect(requested).toEqual([]);
+  });
 
-      expect(result.isError).toBe(true);
-      const firstContent = result.content[0];
-      expect(firstContent?.type).toBe("text");
-      if (firstContent?.type === "text") {
-        expect(firstContent.text).toContain("API code 404");
-      }
-    } finally {
-      await client.close();
+  it("does not call upstream when the rate limit binding is missing", async () => {
+    const requested: string[] = [];
+    serveStatus(statusPayload(), requested);
+
+    const result = await callTool("get_post", { url: POST_URL }, {});
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Rate limiting is not configured");
+    expect(requested).toEqual([]);
+  });
+
+  it("logs only the tool, result category and duration", async () => {
+    serveStatus(statusPayload());
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    await callTool("get_post", { url: POST_URL });
+
+    const lines = log.mock.calls.map((args) => args.map(String).join(" "));
+    const toolLine = lines.find((line) => line.includes('"tool_call"'));
+    expect(toolLine).toBeDefined();
+    expect(Object.keys(JSON.parse(toolLine ?? "{}")).sort()).toEqual(
+      ["duration_ms", "message", "result", "service", "tool"].sort(),
+    );
+    for (const line of lines) {
+      expect(line).not.toContain(POST_ID);
+      expect(line).not.toContain("Hello world");
+      expect(line).not.toContain("pbs.twimg.com");
     }
   });
 });
