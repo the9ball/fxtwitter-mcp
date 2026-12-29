@@ -94,7 +94,8 @@ function unavailableReason(value: unknown): QuoteUnavailableReason {
 
 /**
  * Summarize the quoted post with the same checks as the main post: a status from X with
- * a digit-only ID, a public author and the required fields. Anything else, including a
+ * a digit-only ID, a public author and the required fields (text, URL, dates, author ID
+ * and screen name). Anything else, including a
  * tombstone, is reported as unavailable without any of its content.
  */
 export function toQuotedPost(quote: unknown): QuotedPost | null {
@@ -117,6 +118,7 @@ export function toQuotedPost(quote: unknown): QuotedPost | null {
     !isRecord(author) ||
     author.protected !== false ||
     typeof quote.text !== "string" ||
+    typeof quote.url !== "string" ||
     typeof quote.created_at !== "string" ||
     typeof quote.created_timestamp !== "number" ||
     !Number.isFinite(quote.created_timestamp) ||
@@ -129,14 +131,12 @@ export function toQuotedPost(quote: unknown): QuotedPost | null {
   // Only pass on a URL that the tools accept and that points at the same post, without
   // its query or fragment.
   let url: string | null = null;
-  if (typeof quote.url === "string") {
-    const parsed = parsePostUrl(quote.url);
-    if (parsed.ok && parsed.id === quote.id) {
-      const standard = new URL(quote.url.trim());
-      standard.search = "";
-      standard.hash = "";
-      url = standard.toString();
-    }
+  const parsed = parsePostUrl(quote.url);
+  if (parsed.ok && parsed.id === quote.id) {
+    const standard = new URL(quote.url.trim());
+    standard.search = "";
+    standard.hash = "";
+    url = standard.toString();
   }
 
   return {

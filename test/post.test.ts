@@ -77,6 +77,9 @@ describe("quote in get_post summary", () => {
     ["another provider", quotedStatus({ provider: "bluesky" })],
     ["a non-digit ID", quotedStatus({ id: "../trends" })],
     ["a missing text", quotedStatus({ text: undefined })],
+    ["a missing URL", quotedStatus({ url: undefined })],
+    ["a null URL", quotedStatus({ url: null })],
+    ["a numeric URL", quotedStatus({ url: 123 })],
     ["a missing date", quotedStatus({ created_at: undefined })],
     ["a missing timestamp", quotedStatus({ created_timestamp: undefined })],
     ["a missing author ID", quotedStatus({ author: { screen_name: "quoted", protected: false } })],
@@ -93,7 +96,6 @@ describe("quote in get_post summary", () => {
     ["another host", "https://evil.example/quoted/status/1111111111111111111"],
     ["a different post ID", "https://x.com/quoted/status/222"],
     ["an extra path", `${QUOTED_POST_URL}/photo/1`],
-    ["a non-string URL", 123],
   ])("drops %s from the quoted post", (_name, url) => {
     expect(toQuotedPost(quotedStatus({ url }))).toMatchObject({ available: true, url: null });
   });

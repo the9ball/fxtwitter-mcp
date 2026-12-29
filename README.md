@@ -34,7 +34,7 @@
 | `get_post_media` | 画像・動画・GIFのURL、サムネイルURL、サイズ、代替テキスト、動画の長さ |
 
 - 引用ポストの場合、`get_post` の `quote` に引用元の本文・投稿者・投稿日時・言語・メディア件数・投稿URLを返します。引用でないときは `null` です。
-  - 引用元にも本ポストと同じ確認（`type === "status"`、`provider === "twitter"`、半角数字のID、投稿者の `protected === false`、必須項目）をかけます。満たさない場合や削除・非公開などのtombstoneの場合は、内容を含めず `{ "available": false, "reason": "..." }` だけを返します（`reason` は `deleted` / `suspended` / `private` / `blocked` / `unavailable`）。
+  - 引用元にも本ポストと同じ確認（`type === "status"`、`provider === "twitter"`、半角数字のID、投稿者の `protected === false`、本文（空文字は可）・URL・日時・投稿者のIDとスクリーンネームの必須項目）をかけます。満たさない場合や削除・非公開などのtombstoneの場合は、内容を含めず `{ "available": false, "reason": "..." }` だけを返します（`reason` は `deleted` / `suspended` / `private` / `blocked` / `unavailable`）。
   - 引用元のURLは、ツールが受け付ける標準形式で同じIDを指す場合だけ、クエリとフラグメントを除いて返します。引用元のメディアはこのURLを `get_post_media` に渡すと取得できます。
   - 引用元がさらに別のポストを引用している場合は `has_quote: true` だけを返し、展開しません。
 - リンク先やメディア本体は取得しません。動画はURLまでです。
