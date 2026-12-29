@@ -3,29 +3,38 @@ export const FXTWITTER_USER_AGENT =
   "fxtwitter-mcp/1.0 (+https://github.com/ogatomo21/fxtwitter-mcp)";
 export const DEFAULT_TIMEOUT_MS = 10_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+export const RATE_LIMIT_KEY = "fxtwitter-upstream";
 
-export type QueryValue = string | number | undefined;
-export type QueryParameters = Readonly<Record<string, QueryValue>>;
+/** The subset of a Workers Rate Limiting binding that the client uses. */
+export interface RateLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
 
 export interface FxTwitterClientOptions {
   fetcher?: typeof fetch;
   timeoutMs?: number;
   maxResponseBytes?: number;
+  rateLimiter?: RateLimiter;
 }
 
-export type FxTwitterResult =
-  | {
-      ok: true;
-      status: number;
-      data: unknown;
-    }
-  | {
-      ok: false;
-      status?: number;
-      message: string;
-      data?: unknown;
-      retryAfter?: string;
-    };
+/** Result categories. They are safe to log: none of them carries post content or IDs. */
+export type FailureCategory =
+  | "rate_limited"
+  | "timeout"
+  | "network_error"
+  | "http_error"
+  | "too_large"
+  | "invalid_json"
+  | "api_error"
+  | "not_status"
+  | "id_mismatch"
+  | "unavailable";
+
+export type FxStatus = Readonly<Record<string, unknown>>;
+
+export type StatusResult =
+  | { ok: true; status: FxStatus }
+  | { ok: false; category: FailureCategory; message: string; httpStatus?: number };
 
 class ResponseTooLargeError extends Error {
   constructor(maxBytes: number) {
@@ -34,20 +43,12 @@ class ResponseTooLargeError extends Error {
   }
 }
 
-export function createFxTwitterUrl(
-  pathSegments: readonly string[],
-  query: QueryParameters = {},
-): URL {
-  const encodedPath = pathSegments.map((segment) => encodeURIComponent(segment)).join("/");
-  const url = new URL(`/${encodedPath}`, FXTWITTER_API_BASE_URL);
-
-  for (const [name, value] of Object.entries(query)) {
-    if (value !== undefined) {
-      url.searchParams.set(name, String(value));
-    }
+/** Build the fixed upstream URL. The ID must already be validated as ASCII digits. */
+export function createStatusUrl(id: string): URL {
+  if (!/^[0-9]{1,19}$/.test(id)) {
+    throw new TypeError("Post ID must be 1-19 ASCII digits.");
   }
-
-  return url;
+  return new URL(`/2/status/${id}`, FXTWITTER_API_BASE_URL);
 }
 
 async function readJsonWithLimit(response: Response, maxBytes: number): Promise<unknown> {
@@ -98,44 +99,59 @@ async function readJsonWithLimit(response: Response, maxBytes: number): Promise<
   return parsed;
 }
 
-function getApiCode(data: unknown): number | undefined {
-  if (typeof data !== "object" || data === null) {
-    return undefined;
-  }
-
-  const code = Reflect.get(data, "code");
-  return typeof code === "number" ? code : undefined;
+export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function callFxTwitter(
-  pathSegments: readonly string[],
-  query: QueryParameters = {},
+/**
+ * Fetch one post from `https://api.fxtwitter.com/2/status/{id}` and accept it only when
+ * HTTP 200, `code === 200`, `status.type === "status"` and `status.id === id` all hold.
+ * Tombstones, protected authors and any missing or mismatched field are failures.
+ */
+export async function fetchStatus(
+  id: string,
   options: FxTwitterClientOptions = {},
-): Promise<FxTwitterResult> {
+): Promise<StatusResult> {
+  const url = createStatusUrl(id);
   const fetcher = options.fetcher ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+
+  if (options.rateLimiter !== undefined) {
+    const { success } = await options.rateLimiter.limit({ key: RATE_LIMIT_KEY });
+    if (!success) {
+      return {
+        ok: false,
+        category: "rate_limited",
+        message: "Rate limit exceeded for this server. Try again in a minute.",
+      };
+    }
+  }
+
   const signal = AbortSignal.timeout(timeoutMs);
   let response: Response;
-
   try {
-    response = await fetcher(createFxTwitterUrl(pathSegments, query), {
+    // No cookies or credentials are sent, and redirects are never followed.
+    response = await fetcher(url, {
+      method: "GET",
       headers: {
         Accept: "application/json",
         "User-Agent": FXTWITTER_USER_AGENT,
       },
+      redirect: "manual",
       signal,
     });
   } catch (error) {
     if (signal.aborted) {
       return {
         ok: false,
+        category: "timeout",
         message: `FxTwitter API request timed out after ${timeoutMs} ms.`,
       };
     }
-
     return {
       ok: false,
+      category: "network_error",
       message:
         error instanceof Error
           ? `FxTwitter API request failed: ${error.message}`
@@ -143,12 +159,13 @@ export async function callFxTwitter(
     };
   }
 
-  if (response.status === 204) {
+  if (response.status !== 200) {
     await response.body?.cancel().catch(() => undefined);
     return {
-      ok: true,
-      status: response.status,
-      data: { code: 204, message: "No content" },
+      ok: false,
+      category: "http_error",
+      httpStatus: response.status,
+      message: `FxTwitter API returned HTTP ${response.status}.`,
     };
   }
 
@@ -156,27 +173,56 @@ export async function callFxTwitter(
   try {
     data = await readJsonWithLimit(response, maxResponseBytes);
   } catch (error) {
+    if (error instanceof ResponseTooLargeError) {
+      return { ok: false, category: "too_large", httpStatus: 200, message: error.message };
+    }
     return {
       ok: false,
-      status: response.status,
+      category: "invalid_json",
+      httpStatus: 200,
+      message: "FxTwitter API returned an invalid JSON response.",
+    };
+  }
+
+  if (!isRecord(data) || data.code !== 200) {
+    const code = isRecord(data) && typeof data.code === "number" ? `, API code ${data.code}` : "";
+    return {
+      ok: false,
+      category: "api_error",
+      httpStatus: 200,
+      message: `FxTwitter API did not return code 200${code}.`,
+    };
+  }
+
+  const status = data.status;
+  if (!isRecord(status) || status.type !== "status") {
+    return {
+      ok: false,
+      category: "not_status",
+      httpStatus: 200,
       message:
-        error instanceof ResponseTooLargeError
-          ? error.message
-          : "FxTwitter API returned an invalid JSON response.",
+        "The post is not available as a public status (it may be deleted, private, suspended or restricted).",
     };
   }
 
-  const apiCode = getApiCode(data);
-  if (!response.ok || (apiCode !== undefined && apiCode >= 400)) {
-    const codeText = apiCode === undefined ? "" : `, API code ${apiCode}`;
+  if (typeof status.id !== "string" || status.id !== id) {
     return {
       ok: false,
-      status: response.status,
-      message: `FxTwitter API returned an error (HTTP ${response.status}${codeText}).`,
-      data,
-      retryAfter: response.headers.get("retry-after") ?? undefined,
+      category: "id_mismatch",
+      httpStatus: 200,
+      message: "FxTwitter API returned a different post ID than requested.",
     };
   }
 
-  return { ok: true, status: response.status, data };
+  const author = status.author;
+  if (status.provider !== "twitter" || !isRecord(author) || author.protected !== false) {
+    return {
+      ok: false,
+      category: "unavailable",
+      httpStatus: 200,
+      message: "The post could not be confirmed as a public X post.",
+    };
+  }
+
+  return { ok: true, status };
 }

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 
-import { mcpHandler, TOOL_NAMES } from "./mcp";
+import { createFxTwitterMcpHandler, TOOL_NAMES } from "./mcp";
 
 const SERVICE_NAME = "fxtwitter-mcp";
 const SERVICE_VERSION = "1.0.0";
@@ -11,7 +11,7 @@ app.get("/", (context) =>
   context.json({
     name: SERVICE_NAME,
     version: SERVICE_VERSION,
-    description: "Remote MCP server for the FxTwitter API",
+    description: "Read-only MCP server for public X posts and their media, via the FxTwitter API",
     mcp_endpoint: "/mcp",
     health_endpoint: "/health",
     tool_count: TOOL_NAMES.length,
@@ -24,7 +24,11 @@ app.get("/health", (context) =>
   context.json({ ok: true, service: SERVICE_NAME, version: SERVICE_VERSION }),
 );
 
-app.all("/mcp", (context) => mcpHandler.fetch(context.req.raw));
+app.all("/mcp", (context) =>
+  createFxTwitterMcpHandler({ rateLimiter: context.env?.FXTWITTER_RATE_LIMITER }).fetch(
+    context.req.raw,
+  ),
+);
 
 app.notFound((context) =>
   context.json({ error: "Not found", path: new URL(context.req.url).pathname }, 404),

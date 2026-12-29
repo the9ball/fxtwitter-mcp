@@ -1,124 +1,138 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  callFxTwitter,
-  createFxTwitterUrl,
+  createStatusUrl,
+  fetchStatus,
   FXTWITTER_USER_AGENT,
+  RATE_LIMIT_KEY,
 } from "../src/fxtwitter";
+import { POST_ID, statusPayload, tombstonePayload } from "./fixtures";
 
-describe("createFxTwitterUrl", () => {
-  it("encodes path segments and omits undefined query values", () => {
-    const url = createFxTwitterUrl(["2", "profile", "id:783214", "statuses"], {
-      count: 20,
-      cursor: undefined,
-      lang: "ja",
-    });
-
-    expect(url.toString()).toBe(
-      "https://api.fxtwitter.com/2/profile/id%3A783214/statuses?count=20&lang=ja",
+describe("createStatusUrl", () => {
+  it("builds the fixed status URL without a query", () => {
+    expect(createStatusUrl(POST_ID).toString()).toBe(
+      `https://api.fxtwitter.com/2/status/${POST_ID}`,
     );
+  });
+
+  it("refuses anything but ASCII digits", () => {
+    expect(() => createStatusUrl("../trends")).toThrow(TypeError);
+    expect(() => createStatusUrl("１２３")).toThrow(TypeError);
   });
 });
 
-describe("callFxTwitter", () => {
-  it("returns parsed JSON for a successful response", async () => {
-    const result = await callFxTwitter(["2", "status", "1234567890"], {}, {
-      fetcher: async (_input, init) => {
+describe("fetchStatus", () => {
+  it("returns the status for a valid public post", async () => {
+    const result = await fetchStatus(POST_ID, {
+      fetcher: async (input, init) => {
+        expect(String(input)).toBe(`https://api.fxtwitter.com/2/status/${POST_ID}`);
         const headers = new Headers(init?.headers);
         expect(headers.get("Accept")).toBe("application/json");
         expect(headers.get("User-Agent")).toBe(FXTWITTER_USER_AGENT);
-        return Response.json({ code: 200, status: { id: "1234567890" } });
+        expect(headers.has("Cookie")).toBe(false);
+        expect(headers.has("Authorization")).toBe(false);
+        expect(init?.redirect).toBe("manual");
+        return Response.json(statusPayload());
       },
     });
 
-    expect(result).toEqual({
-      ok: true,
-      status: 200,
-      data: { code: 200, status: { id: "1234567890" } },
-    });
+    expect(result.ok).toBe(true);
   });
 
-  it("treats an API error code inside HTTP 200 as an error", async () => {
-    const result = await callFxTwitter(["2", "status", "1234567890"], {}, {
-      fetcher: async () => Response.json({ code: 404, message: "Not found" }),
-    });
+  it.each([
+    ["a redirect", () => new Response(null, { status: 302, headers: { Location: "https://example.com/" } }), "http_error"],
+    ["HTTP 404", () => Response.json({ code: 404, message: "Not found" }, { status: 404 }), "http_error"],
+    ["an API error code in HTTP 200", () => Response.json({ code: 404, message: "Not found" }), "api_error"],
+    ["a missing code", () => Response.json({ status: {} }), "api_error"],
+    ["a tombstone", () => Response.json(tombstonePayload()), "not_status"],
+    ["a missing status", () => Response.json({ code: 200 }), "not_status"],
+    ["a different ID", () => Response.json(statusPayload({ id: "999" })), "id_mismatch"],
+    ["a numeric ID", () => Response.json(statusPayload({ id: Number(POST_ID) })), "id_mismatch"],
+    [
+      "a protected author",
+      () =>
+        Response.json(
+          statusPayload({ author: { id: "1", screen_name: "example", protected: true } }),
+        ),
+      "unavailable",
+    ],
+    [
+      "an author without the protected flag",
+      () => Response.json(statusPayload({ author: { id: "1", screen_name: "example" } })),
+      "unavailable",
+    ],
+    ["another provider", () => Response.json(statusPayload({ provider: "bluesky" })), "unavailable"],
+    ["invalid JSON", () => new Response("not json", { status: 200 }), "invalid_json"],
+  ])("fails on %s", async (_name, makeResponse, category) => {
+    const result = await fetchStatus(POST_ID, { fetcher: async () => makeResponse() });
 
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.status).toBe(200);
-      expect(result.message).toContain("API code 404");
-    }
-  });
-
-  it("returns a normal empty result for HTTP 204", async () => {
-    const result = await callFxTwitter(["2", "profile", "example", "statuses"], {}, {
-      fetcher: async () => new Response(null, { status: 204 }),
-    });
-
-    expect(result).toEqual({
-      ok: true,
-      status: 204,
-      data: { code: 204, message: "No content" },
-    });
-  });
-
-  it("rejects invalid JSON", async () => {
-    const result = await callFxTwitter(["2", "trends"], {}, {
-      fetcher: async () => new Response("not json", { status: 200 }),
-    });
-
-    expect(result).toMatchObject({
-      ok: false,
-      status: 200,
-      message: "FxTwitter API returned an invalid JSON response.",
-    });
+    expect(result).toMatchObject({ ok: false, category });
   });
 
   it("rejects a response larger than the configured limit", async () => {
-    const result = await callFxTwitter(["2", "trends"], {}, {
+    const result = await fetchStatus(POST_ID, {
       fetcher: async () =>
-        new Response(JSON.stringify({ code: 200, data: "large" }), {
-          headers: { "Content-Length": "100" },
-        }),
+        new Response(JSON.stringify(statusPayload()), { headers: { "Content-Length": "100" } }),
       maxResponseBytes: 10,
     });
 
     expect(result).toMatchObject({
       ok: false,
-      status: 200,
+      category: "too_large",
       message: "FxTwitter API response exceeded the 10-byte limit.",
     });
   });
 
   it("reports network failures without throwing", async () => {
-    const result = await callFxTwitter(["2", "trends"], {}, {
+    const result = await fetchStatus(POST_ID, {
       fetcher: async () => {
         throw new Error("offline");
       },
     });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       ok: false,
+      category: "network_error",
       message: "FxTwitter API request failed: offline",
     });
   });
 
   it("reports timeouts without throwing", async () => {
-    const result = await callFxTwitter(["2", "trends"], {}, {
+    const result = await fetchStatus(POST_ID, {
       timeoutMs: 5,
       fetcher: (_input, init) =>
         new Promise((_resolve, reject) => {
-          init?.signal?.addEventListener(
-            "abort",
-            () => reject(new Error("aborted")),
-            { once: true },
-          );
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+            once: true,
+          });
         }),
     });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       ok: false,
+      category: "timeout",
       message: "FxTwitter API request timed out after 5 ms.",
     });
+  });
+
+  it("checks the rate limiter with the shared key before calling upstream", async () => {
+    const keys: string[] = [];
+    let fetched = false;
+    const result = await fetchStatus(POST_ID, {
+      rateLimiter: {
+        limit: async ({ key }) => {
+          keys.push(key);
+          return { success: false };
+        },
+      },
+      fetcher: async () => {
+        fetched = true;
+        return Response.json(statusPayload());
+      },
+    });
+
+    expect(keys).toEqual([RATE_LIMIT_KEY]);
+    expect(fetched).toBe(false);
+    expect(result).toMatchObject({ ok: false, category: "rate_limited" });
   });
 });
