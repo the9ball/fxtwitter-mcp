@@ -1,6 +1,11 @@
 export const POST_ID = "1234567890123456789";
 export const POST_URL = `https://x.com/example/status/${POST_ID}`;
 
+/** A rate limiter that always allows the call, for tests that are not about rate limiting. */
+export const allowAllRateLimiter = {
+  limit: async (_options: { key: string }) => ({ success: true }),
+};
+
 export function statusPayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     code: 200,

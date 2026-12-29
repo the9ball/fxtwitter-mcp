@@ -4,22 +4,26 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import worker from "../src/index";
 import { TOOL_NAMES } from "../src/mcp";
-import { POST_ID, POST_URL, statusPayload, tombstonePayload } from "./fixtures";
+import { allowAllRateLimiter, POST_ID, POST_URL, statusPayload, tombstonePayload } from "./fixtures";
 import { network } from "./network";
 
 const STATUS_API_URL = `https://api.fxtwitter.com/2/status/${POST_ID}`;
 
-function createWorkerFetch(env?: Partial<Env>): typeof fetch {
+const DEFAULT_ENV: Partial<Env> = {
+  FXTWITTER_RATE_LIMITER: allowAllRateLimiter as unknown as RateLimit,
+};
+
+function createWorkerFetch(env: Partial<Env> = DEFAULT_ENV): typeof fetch {
   return async (input, init) => {
     const source = new Request(input, init);
     const headers = new Headers(source.headers);
     headers.set("Host", new URL(source.url).host);
     const request = new Request(source, { headers });
-    return worker.fetch(request, env as Env | undefined);
+    return worker.fetch(request, env as Env);
   };
 }
 
-async function createClient(env?: Partial<Env>): Promise<Client> {
+async function createClient(env: Partial<Env> = DEFAULT_ENV): Promise<Client> {
   const client = new Client({ name: "fxtwitter-mcp-test", version: "1.0.0" });
   const transport = new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
     fetch: createWorkerFetch(env),
@@ -31,7 +35,7 @@ async function createClient(env?: Partial<Env>): Promise<Client> {
 async function callTool(
   name: string,
   args: Record<string, unknown>,
-  env?: Partial<Env>,
+  env: Partial<Env> = DEFAULT_ENV,
 ): Promise<{ isError: boolean; text: string }> {
   const client = await createClient(env);
   try {
@@ -231,6 +235,17 @@ describe("MCP interface", () => {
     expect(result.isError).toBe(true);
     expect(result.text).toContain("Rate limit exceeded");
     expect(limiter.limit).toHaveBeenCalledWith({ key: "fxtwitter-upstream" });
+    expect(requested).toEqual([]);
+  });
+
+  it("does not call upstream when the rate limit binding is missing", async () => {
+    const requested: string[] = [];
+    serveStatus(statusPayload(), requested);
+
+    const result = await callTool("get_post", { url: POST_URL }, {});
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Rate limiting is not configured");
     expect(requested).toEqual([]);
   });
 

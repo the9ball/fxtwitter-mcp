@@ -6,7 +6,7 @@ import {
   FXTWITTER_USER_AGENT,
   RATE_LIMIT_KEY,
 } from "../src/fxtwitter";
-import { POST_ID, statusPayload, tombstonePayload } from "./fixtures";
+import { allowAllRateLimiter, POST_ID, statusPayload, tombstonePayload } from "./fixtures";
 
 describe("createStatusUrl", () => {
   it("builds the fixed status URL without a query", () => {
@@ -24,6 +24,7 @@ describe("createStatusUrl", () => {
 describe("fetchStatus", () => {
   it("returns the status for a valid public post", async () => {
     const result = await fetchStatus(POST_ID, {
+      rateLimiter: allowAllRateLimiter,
       fetcher: async (input, init) => {
         expect(String(input)).toBe(`https://api.fxtwitter.com/2/status/${POST_ID}`);
         const headers = new Headers(init?.headers);
@@ -86,13 +87,17 @@ describe("fetchStatus", () => {
       "missing_field",
     ],
   ])("fails on %s", async (_name, makeResponse, category) => {
-    const result = await fetchStatus(POST_ID, { fetcher: async () => makeResponse() });
+    const result = await fetchStatus(POST_ID, {
+      rateLimiter: allowAllRateLimiter,
+      fetcher: async () => makeResponse(),
+    });
 
     expect(result).toMatchObject({ ok: false, category });
   });
 
   it("accepts an empty post text", async () => {
     const result = await fetchStatus(POST_ID, {
+      rateLimiter: allowAllRateLimiter,
       fetcher: async () => Response.json(statusPayload({ text: "" })),
     });
 
@@ -101,6 +106,7 @@ describe("fetchStatus", () => {
 
   it("rejects a response larger than the configured limit", async () => {
     const result = await fetchStatus(POST_ID, {
+      rateLimiter: allowAllRateLimiter,
       fetcher: async () =>
         new Response(JSON.stringify(statusPayload()), { headers: { "Content-Length": "100" } }),
       maxResponseBytes: 10,
@@ -115,6 +121,7 @@ describe("fetchStatus", () => {
 
   it("reports network failures without throwing", async () => {
     const result = await fetchStatus(POST_ID, {
+      rateLimiter: allowAllRateLimiter,
       fetcher: async () => {
         throw new Error("offline");
       },
@@ -129,6 +136,7 @@ describe("fetchStatus", () => {
 
   it("reports timeouts without throwing", async () => {
     const result = await fetchStatus(POST_ID, {
+      rateLimiter: allowAllRateLimiter,
       timeoutMs: 5,
       fetcher: (_input, init) =>
         new Promise((_resolve, reject) => {
@@ -164,5 +172,39 @@ describe("fetchStatus", () => {
     expect(keys).toEqual([RATE_LIMIT_KEY]);
     expect(fetched).toBe(false);
     expect(result).toMatchObject({ ok: false, category: "rate_limited" });
+  });
+  it("does not call upstream when no rate limiter is configured", async () => {
+    let fetched = false;
+    const result = await fetchStatus(POST_ID, {
+      fetcher: async () => {
+        fetched = true;
+        return Response.json(statusPayload());
+      },
+    });
+
+    expect(fetched).toBe(false);
+    expect(result).toMatchObject({ ok: false, category: "rate_limiter_unavailable" });
+  });
+
+  it("does not call upstream when the rate limit check throws", async () => {
+    let fetched = false;
+    const result = await fetchStatus(POST_ID, {
+      rateLimiter: {
+        limit: async () => {
+          throw new Error("binding failure");
+        },
+      },
+      fetcher: async () => {
+        fetched = true;
+        return Response.json(statusPayload());
+      },
+    });
+
+    expect(fetched).toBe(false);
+    expect(result).toMatchObject({
+      ok: false,
+      category: "rate_limiter_unavailable",
+      message: "The rate limit check failed, so the request was not sent.",
+    });
   });
 });

@@ -20,6 +20,7 @@ export interface FxTwitterClientOptions {
 /** Result categories. They are safe to log: none of them carries post content or IDs. */
 export type FailureCategory =
   | "rate_limited"
+  | "rate_limiter_unavailable"
   | "timeout"
   | "network_error"
   | "http_error"
@@ -118,15 +119,30 @@ export async function fetchStatus(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
 
-  if (options.rateLimiter !== undefined) {
-    const { success } = await options.rateLimiter.limit({ key: RATE_LIMIT_KEY });
-    if (!success) {
-      return {
-        ok: false,
-        category: "rate_limited",
-        message: "Rate limit exceeded for this server. Try again in a minute.",
-      };
-    }
+  // Fail closed: without a working rate limiter, upstream is never called.
+  if (options.rateLimiter === undefined) {
+    return {
+      ok: false,
+      category: "rate_limiter_unavailable",
+      message: "Rate limiting is not configured on this server, so the request was not sent.",
+    };
+  }
+  let allowed: boolean;
+  try {
+    ({ success: allowed } = await options.rateLimiter.limit({ key: RATE_LIMIT_KEY }));
+  } catch {
+    return {
+      ok: false,
+      category: "rate_limiter_unavailable",
+      message: "The rate limit check failed, so the request was not sent.",
+    };
+  }
+  if (allowed !== true) {
+    return {
+      ok: false,
+      category: "rate_limited",
+      message: "Rate limit exceeded for this server. Try again in a minute.",
+    };
   }
 
   const signal = AbortSignal.timeout(timeoutMs);

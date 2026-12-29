@@ -79,7 +79,7 @@ npm run deploy:dry-run
 npm run check
 ```
 
-テストではURLの検証、タイムアウト、JSON不正、5 MiB上限、本文コード失敗、ID不一致、tombstone、レート超過、ログ内容、MCPツール一覧、Origin検証をCloudflare Workersランタイム上で確認します。外部API通信はモックされます。
+テストではURLの検証、タイムアウト、JSON不正、5 MiB上限、本文コード失敗、ID不一致、tombstone、レート超過、レート制限の設定漏れと失敗、ログ内容、MCPツール一覧、Origin検証をCloudflare Workersランタイム上で確認します。外部API通信はモックされます。
 
 ## 制限と安全対策
 
@@ -88,7 +88,7 @@ npm run check
 - HTTP 200、JSONの `code === 200`、`status.type === "status"`、`status.id` の文字列完全一致、`provider === "twitter"`、投稿者の `protected === false` をすべて確認します。本文（空文字は可）・URL・日時・投稿者のIDとスクリーンネームが欠けている場合も含め、欠落・不一致・tombstoneは失敗として返します。
 - FxTwitterが要求する識別用User-Agentを送信します。
 - 上流リクエストは10秒でタイムアウトし、レスポンスは5 MiBまで読み込みます。
-- 上流を呼ぶ直前にWorkersのRate Limiting binding（`FXTWITTER_RATE_LIMITER`）で、拠点ごとに共通キー `fxtwitter-upstream` で毎分30件に制限します。Rate Limiting bindingはCloudflareの拠点ごとに数える近似値なので、全体での厳密な上限ではありません。値は `wrangler.jsonc` で変更できます。
+- 上流を呼ぶ直前にWorkersのRate Limiting binding（`FXTWITTER_RATE_LIMITER`）で、拠点ごとに共通キー `fxtwitter-upstream` で毎分30件に制限します。bindingがないときや確認に失敗したときは、上流を呼ばずにエラーを返します。Rate Limiting bindingはCloudflareの拠点ごとに数える近似値なので、全体での厳密な上限ではありません。値は `wrangler.jsonc` で変更できます。
 - ログには投稿URL・ID・本文・メディアURL・生のリクエストを残さず、ツール名・結果区分・所要時間だけを出力します。リクエストURLなどを記録するWorkers LogsのInvocation Logsは `wrangler.jsonc` で無効にしています。例外時のログも固定の内容だけです。
 - FxTwitter APIのレート制限や利用条件に従ってください。
 

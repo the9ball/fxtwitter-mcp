@@ -114,7 +114,7 @@ export interface PostMedia {
 }
 
 export const MEDIA_NOTICE =
-  "Media files were not downloaded. Image bodies are only handled when explicitly requested; videos are returned as URLs only.";
+  "Media files were not downloaded. Images, videos and GIFs are returned as URLs only.";
 
 export function toPostMedia(id: string, status: FxStatus): PostMedia {
   const media: MediaItem[] = [];
