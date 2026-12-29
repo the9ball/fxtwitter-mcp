@@ -9,6 +9,7 @@ import {
   statusPayload,
 } from "./fixtures";
 
+/** Build the get_post summary for the default fixture post with these status fields replaced. */
 function summaryWith(overrides: Record<string, unknown>) {
   const payload = statusPayload(overrides);
   return toPostSummary(POST_ID, payload.status as Record<string, unknown>);
@@ -32,7 +33,6 @@ describe("quote in get_post summary", () => {
       author: { id: "42", name: "Quoted", screen_name: "quoted" },
       possibly_sensitive: false,
       media_count: 1,
-      has_quote: false,
     });
   });
 
@@ -43,9 +43,10 @@ describe("quote in get_post summary", () => {
     });
   });
 
-  it("marks a nested quote without expanding it", () => {
+  it("never expands a post that the quoted post quotes in turn", () => {
     const quote = toQuotedPost(quotedStatus({ quote: quotedStatus({ id: "2", text: "Deeper" }) }));
-    expect(quote).toMatchObject({ available: true, has_quote: true });
+    expect(quote).toMatchObject({ available: true, text: "Quoted text" });
+    expect(Object.keys(quote ?? {})).not.toContain("quote");
     expect(JSON.stringify(quote)).not.toContain("Deeper");
   });
 
@@ -83,6 +84,14 @@ describe("quote in get_post summary", () => {
     ["a missing date", quotedStatus({ created_at: undefined })],
     ["a missing timestamp", quotedStatus({ created_timestamp: undefined })],
     ["a missing author ID", quotedStatus({ author: { screen_name: "quoted", protected: false } })],
+    ["a missing author screen name", quotedStatus({ author: { id: "42", protected: false } })],
+    ["a missing author", quotedStatus({ author: undefined })],
+    ["a null author", quotedStatus({ author: null })],
+    ["a numeric ID", quotedStatus({ id: 1111111111111111111 })],
+    ["an ID with a prefix", quotedStatus({ id: "x1111111111111111111" })],
+    ["an ID with a suffix", quotedStatus({ id: "1111111111111111111x" })],
+    ["a 20-digit ID", quotedStatus({ id: "11111111111111111111" })],
+    ["an empty ID", quotedStatus({ id: "" })],
     ["an unknown type", quotedStatus({ type: "article" })],
     ["a string", "not an object"],
     ["an array", [quotedStatus()]],

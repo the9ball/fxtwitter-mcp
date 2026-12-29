@@ -83,11 +83,10 @@ export type QuotedPost =
       author: { id: string; name: string | null; screen_name: string };
       possibly_sensitive: boolean | null;
       media_count: number;
-      /** Whether the quoted post itself quotes another post. That post is not expanded. */
-      has_quote: boolean;
     }
   | { available: false; reason: QuoteUnavailableReason };
 
+/** Map a tombstone's reason onto the known list, treating any other value as "unavailable". */
 function unavailableReason(value: unknown): QuoteUnavailableReason {
   return QUOTE_UNAVAILABLE_REASONS.find((reason) => reason === value) ?? "unavailable";
 }
@@ -96,7 +95,8 @@ function unavailableReason(value: unknown): QuoteUnavailableReason {
  * Summarize the quoted post with the same checks as the main post: a status from X with
  * a digit-only ID, a public author and the required fields (text, URL, dates, author ID
  * and screen name). Anything else, including a
- * tombstone, is reported as unavailable without any of its content.
+ * tombstone, is reported as unavailable without any of its content. A post that the quoted
+ * post quotes in turn is never expanded or reported: FxTwitter can leave it out of this response.
  */
 export function toQuotedPost(quote: unknown): QuotedPost | null {
   if (quote === undefined || quote === null) {
@@ -155,7 +155,6 @@ export function toQuotedPost(quote: unknown): QuotedPost | null {
     possibly_sensitive:
       typeof quote.possibly_sensitive === "boolean" ? quote.possibly_sensitive : null,
     media_count: mediaItems(quote).length,
-    has_quote: quote.quote !== undefined && quote.quote !== null,
   };
 }
 

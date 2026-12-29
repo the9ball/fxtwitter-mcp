@@ -83,6 +83,7 @@ export function tombstonePayload(): Record<string, unknown> {
 export const QUOTED_POST_ID = "1111111111111111111";
 export const QUOTED_POST_URL = `https://x.com/quoted/status/${QUOTED_POST_ID}`;
 
+/** A public quoted post in the shape of FxTwitter's status object, with these fields replaced. */
 export function quotedStatus(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     type: "status",
