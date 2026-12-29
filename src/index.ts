@@ -34,13 +34,10 @@ app.notFound((context) =>
   context.json({ error: "Not found", path: new URL(context.req.url).pathname }, 404),
 );
 
-app.onError((error, context) => {
+app.onError((_error, context) => {
+  // Fixed content only: no request URL, body or error details that might carry post data.
   console.error(
-    JSON.stringify({
-      message: "Unhandled request error",
-      error: error.message,
-      path: new URL(context.req.url).pathname,
-    }),
+    JSON.stringify({ message: "unhandled_error", service: SERVICE_NAME, result: "internal_error" }),
   );
   return context.json({ error: "Internal server error" }, 500);
 });

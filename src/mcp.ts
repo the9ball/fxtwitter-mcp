@@ -101,13 +101,10 @@ export function createFxTwitterMcpServer(options: FxTwitterClientOptions = {}): 
 export function createFxTwitterMcpHandler(options: FxTwitterClientOptions = {}) {
   return createMcpHandler(() => createFxTwitterMcpServer(options), {
     route: "/mcp",
-    onerror(error) {
+    onerror() {
+      // Fixed content only: error messages can echo request data.
       console.error(
-        JSON.stringify({
-          message: "MCP request failed",
-          error: error.message,
-          service: "fxtwitter-mcp",
-        }),
+        JSON.stringify({ message: "mcp_error", service: "fxtwitter-mcp", result: "mcp_error" }),
       );
     },
   });

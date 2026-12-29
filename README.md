@@ -41,8 +41,8 @@
 
 `https://x.com/{user}/status/{id}` 形式の標準投稿URLだけを受け付けます。
 
-- ホストは `x.com`、`twitter.com` と、それぞれの `www.`、`mobile.` です。
-- ユーザー情報（`user@`）、明示ポート（`:443` を含む）、`/photo/1` などの余分なパスは拒否します。
+- ホストは `x.com` と `twitter.com` だけです（`www.` や `mobile.` は受け付けません）。
+- URLの正規化前に生の文字列で形式を確認し、ユーザー情報（`user@`）、明示ポート（`:443` を含む）、`/photo/1` などの余分なパス、`..` や連続スラッシュ、パーセントエンコードされたパスを拒否します。
 - IDは半角数字だけを取り出し、クエリとフラグメントは上流へ送りません。
 
 ## ローカル実行
@@ -85,11 +85,11 @@ npm run check
 
 - 上流は `https://api.fxtwitter.com/2/status/{id}` に固定しています。クエリは付けません。
 - Cookie・認証情報は送らず、リダイレクトは追いません。
-- HTTP 200、JSONの `code === 200`、`status.type === "status"`、`status.id` の文字列完全一致、`provider === "twitter"`、投稿者の `protected === false` をすべて確認します。欠落・不一致・tombstoneは失敗として返します。
+- HTTP 200、JSONの `code === 200`、`status.type === "status"`、`status.id` の文字列完全一致、`provider === "twitter"`、投稿者の `protected === false` をすべて確認します。本文（空文字は可）・URL・日時・投稿者のIDとスクリーンネームが欠けている場合も含め、欠落・不一致・tombstoneは失敗として返します。
 - FxTwitterが要求する識別用User-Agentを送信します。
 - 上流リクエストは10秒でタイムアウトし、レスポンスは5 MiBまで読み込みます。
-- 上流を呼ぶ直前にWorkersのRate Limiting binding（`FXTWITTER_RATE_LIMITER`）で、拠点ごとに共通キー `fxtwitter-upstream` で毎分30件に制限します。値は `wrangler.jsonc` で変更できます。
-- ログには投稿URL・ID・本文・メディアURL・生のリクエストを残さず、ツール名・結果区分・所要時間だけを出力します。
+- 上流を呼ぶ直前にWorkersのRate Limiting binding（`FXTWITTER_RATE_LIMITER`）で、拠点ごとに共通キー `fxtwitter-upstream` で毎分30件に制限します。Rate Limiting bindingはCloudflareの拠点ごとに数える近似値なので、全体での厳密な上限ではありません。値は `wrangler.jsonc` で変更できます。
+- ログには投稿URL・ID・本文・メディアURL・生のリクエストを残さず、ツール名・結果区分・所要時間だけを出力します。リクエストURLなどを記録するWorkers LogsのInvocation Logsは `wrangler.jsonc` で無効にしています。例外時のログも固定の内容だけです。
 - FxTwitter APIのレート制限や利用条件に従ってください。
 
 ## ライセンス

@@ -14,6 +14,12 @@
   ],
   "observability": {
     "enabled": true,
-    "head_sampling_rate": 1
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      // Invocation logs record the request URL and other request details; keep only our own
+      // console logs, which carry the tool name, result category and duration.
+      "invocation_logs": false
+    }
   }
 }

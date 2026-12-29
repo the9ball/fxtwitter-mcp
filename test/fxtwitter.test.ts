@@ -63,10 +63,40 @@ describe("fetchStatus", () => {
     ],
     ["another provider", () => Response.json(statusPayload({ provider: "bluesky" })), "unavailable"],
     ["invalid JSON", () => new Response("not json", { status: 200 }), "invalid_json"],
+    [
+      "a status with only type, id, provider and author",
+      () =>
+        Response.json({
+          code: 200,
+          status: { type: "status", id: POST_ID, provider: "twitter", author: { protected: false } },
+        }),
+      "missing_field",
+    ],
+    ["a missing text", () => Response.json(statusPayload({ text: undefined })), "missing_field"],
+    ["a missing URL", () => Response.json(statusPayload({ url: undefined })), "missing_field"],
+    ["a missing date", () => Response.json(statusPayload({ created_at: undefined })), "missing_field"],
+    [
+      "a missing timestamp",
+      () => Response.json(statusPayload({ created_timestamp: "1798459200" })),
+      "missing_field",
+    ],
+    [
+      "an author without a screen name",
+      () => Response.json(statusPayload({ author: { id: "1", protected: false } })),
+      "missing_field",
+    ],
   ])("fails on %s", async (_name, makeResponse, category) => {
     const result = await fetchStatus(POST_ID, { fetcher: async () => makeResponse() });
 
     expect(result).toMatchObject({ ok: false, category });
+  });
+
+  it("accepts an empty post text", async () => {
+    const result = await fetchStatus(POST_ID, {
+      fetcher: async () => Response.json(statusPayload({ text: "" })),
+    });
+
+    expect(result.ok).toBe(true);
   });
 
   it("rejects a response larger than the configured limit", async () => {

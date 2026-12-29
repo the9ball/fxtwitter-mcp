@@ -28,6 +28,7 @@ export type FailureCategory =
   | "api_error"
   | "not_status"
   | "id_mismatch"
+  | "missing_field"
   | "unavailable";
 
 export type FxStatus = Readonly<Record<string, unknown>>;
@@ -221,6 +222,23 @@ export async function fetchStatus(
       category: "unavailable",
       httpStatus: 200,
       message: "The post could not be confirmed as a public X post.",
+    };
+  }
+
+  // Main fields that the official schema marks as required. An empty text is valid.
+  if (
+    typeof status.text !== "string" ||
+    typeof status.url !== "string" ||
+    typeof status.created_at !== "string" ||
+    typeof status.created_timestamp !== "number" ||
+    typeof author.id !== "string" ||
+    typeof author.screen_name !== "string"
+  ) {
+    return {
+      ok: false,
+      category: "missing_field",
+      httpStatus: 200,
+      message: "FxTwitter API response is missing required post fields.",
     };
   }
 
