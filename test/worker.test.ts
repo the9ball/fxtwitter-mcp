@@ -4,7 +4,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import worker from "../src/index";
 import { TOOL_NAMES } from "../src/mcp";
-import { allowAllRateLimiter, POST_ID, POST_URL, statusPayload, tombstonePayload } from "./fixtures";
+import { parsePostUrl } from "../src/post-url";
+import {
+  allowAllRateLimiter,
+  POST_ID,
+  POST_URL,
+  QUOTED_POST_ID,
+  QUOTED_POST_URL,
+  quotedStatus,
+  statusPayload,
+  tombstonePayload,
+} from "./fixtures";
 import { network } from "./network";
 
 const STATUS_API_URL = `https://api.fxtwitter.com/2/status/${POST_ID}`;
@@ -157,6 +167,52 @@ describe("MCP interface", () => {
     });
   });
 
+  it("returns the quoted post from get_post with one upstream call", async () => {
+    const requested: string[] = [];
+    serveStatus(statusPayload({ quote: quotedStatus() }), requested);
+
+    const result = await callTool("get_post", { url: POST_URL });
+
+    expect(requested).toEqual([STATUS_API_URL]);
+    expect(result.isError).toBe(false);
+    const summary = JSON.parse(result.text);
+    expect(summary).toMatchObject({
+      id: POST_ID,
+      text: "Hello world",
+      quote: {
+        available: true,
+        url: QUOTED_POST_URL,
+        text: "Quoted text",
+        author: { screen_name: "quoted" },
+        media_count: 1,
+      },
+    });
+
+    // The quoted post URL is accepted by the tools as is.
+    expect(parsePostUrl(summary.quote.url)).toEqual({ ok: true, id: QUOTED_POST_ID });
+  });
+
+  it("returns quote null from get_post for a post that quotes nothing", async () => {
+    serveStatus(statusPayload());
+
+    const result = await callTool("get_post", { url: POST_URL });
+
+    expect(JSON.parse(result.text).quote).toBeNull();
+  });
+
+  it("returns only the reason when the quoted post is a tombstone", async () => {
+    serveStatus(
+      statusPayload({
+        quote: { type: "tombstone", provider: "twitter", reason: "private", message: "Private" },
+      }),
+    );
+
+    const result = await callTool("get_post", { url: POST_URL });
+
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.text).quote).toEqual({ available: false, reason: "private" });
+  });
+
   it("returns media URLs, thumbnails and alt text from get_post_media", async () => {
     const requested: string[] = [];
     serveStatus(statusPayload(), requested);
@@ -250,7 +306,7 @@ describe("MCP interface", () => {
   });
 
   it("logs only the tool, result category and duration", async () => {
-    serveStatus(statusPayload());
+    serveStatus(statusPayload({ quote: quotedStatus() }));
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
 
     await callTool("get_post", { url: POST_URL });
@@ -263,6 +319,8 @@ describe("MCP interface", () => {
     );
     for (const line of lines) {
       expect(line).not.toContain(POST_ID);
+      expect(line).not.toContain("Quoted text");
+      expect(line).not.toContain("quoted/status");
       expect(line).not.toContain("Hello world");
       expect(line).not.toContain("pbs.twimg.com");
     }
