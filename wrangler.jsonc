@@ -4,6 +4,12 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-08-31",
   "compatibility_flags": ["nodejs_compat"],
+  // Serve only on the custom domain, where the WAF and rate limiting rules managed in
+  // the9ball/cloudflare-infra (terraform/waf.tf) apply. workers.dev and preview URLs bypass
+  // that zone, so they are turned off. Wrangler creates the custom domain and its DNS record.
+  "routes": [{ "pattern": "the9ball-fxtwitter-mcp.the9ball.net", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
   // Shared upstream limit per Cloudflare location: 30 requests per minute, one common key.
   "ratelimits": [
     {

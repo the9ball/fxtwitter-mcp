@@ -5,7 +5,7 @@
 公開ツールは `get_post` と `get_post_media` の2つです。MCPエンドポイントはステートレスなStreamable HTTPで、認証はありません。
 
 > [!IMPORTANT]
-> このプロジェクトはFxTwitter / FxEmbedの非公式クライアントです。公開デプロイすると、URLを知っている第三者も上流APIを呼び出せます。上流呼び出しはRate Limiting bindingで制限していますが、不審な利用が続く場合はCloudflare Accessや独自認証を追加してください。
+> このプロジェクトはFxTwitter / FxEmbedの非公式クライアントです。公開デプロイすると、URLを知っている第三者も上流APIを呼び出せます。上流呼び出しはRate Limiting bindingで、独自ドメインへのアクセスは前段のWAFとレート制限で絞っていますが、不審な利用が続く場合はCloudflare Accessや独自認証を追加してください。
 
 ## 構成
 
@@ -20,7 +20,7 @@
 
 | パス | メソッド | 用途 |
 | --- | --- | --- |
-| `/` | GET | サービス情報 |
+| `/` | GET | サービス情報（独自ドメインではWAFで遮断） |
 | `/health` | GET | ヘルスチェック |
 | `/mcp` | GET / POST / DELETE | MCP Streamable HTTP |
 
@@ -85,6 +85,20 @@ npm run check
 ```
 
 テストではURLの検証、引用ポスト（引用元の確認、tombstone、URLの扱い）、タイムアウト、JSON不正、5 MiB上限、本文コード失敗、ID不一致、tombstone、レート超過、レート制限の設定漏れと失敗、ログ内容、MCPツール一覧、Origin検証をCloudflare Workersランタイム上で確認します。外部API通信はモックされます。
+
+## デプロイ
+
+独自ドメイン `https://the9ball-fxtwitter-mcp.the9ball.net/mcp` だけで公開します（`wrangler.jsonc` の `routes`）。独自ドメインとDNSレコードはwranglerが作ります。
+
+- 前段のWAFとレート制限は [the9ball/cloudflare-infra](https://github.com/the9ball/cloudflare-infra) の `terraform/waf.tf` で管理します。独自ドメインでは `/mcp` と `/health` 以外のパスを遮断します。
+- `workers.dev` とプレビューURLはこのゾーンを通らずWAFが効かないため、`workers_dev` と `preview_urls` を `false` にしています。
+- 先にcloudflare-infra側のWAFをApplyしてから、このWorkerをデプロイします。逆の順だと、デプロイからApplyまでの間はWAFなしで公開されます。
+
+Cloudflareの認証は `wrangler login` で行うか、APIトークンを環境変数 `CLOUDFLARE_API_TOKEN` に入れてから実行します。トークンはコードやIssue、PRに書かないでください。
+
+```powershell
+npm run deploy
+```
 
 ## 制限と安全対策
 
