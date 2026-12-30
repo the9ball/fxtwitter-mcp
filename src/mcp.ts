@@ -75,7 +75,11 @@ export function createFxTwitterMcpServer(options: FxTwitterClientOptions = {}): 
       title: "Get public X post",
       description:
         "Get the text, author and date of one public X post from its https://x.com or https://twitter.com post URL. " +
-        "Linked pages and media are not fetched. A successful result does not guarantee the post is still public.",
+        "If the post quotes another post, `quote` holds the quoted post's text, author, date and URL, " +
+        "or `available: false` with a reason when the quoted post is not public; otherwise `quote` is null. " +
+        "Linked pages and media are not fetched; when `quote.url` is not null, pass it to get_post_media for the quoted post's media, " +
+        "or to get_post to see whether the quoted post quotes another post. " +
+        "A successful result does not guarantee the post is still public.",
       inputSchema: z.object({ url: postUrlSchema }),
       annotations: readOnlyAnnotations,
     },

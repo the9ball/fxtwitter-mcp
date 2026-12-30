@@ -1,4 +1,5 @@
 import { isRecord, type FxStatus } from "./fxtwitter";
+import { parsePostUrl } from "./post-url";
 
 export const AVAILABILITY_NOTICE =
   "A successful fetch does not guarantee the post is still public. If the post turns out to be private, deleted or restricted, do not use it.";
@@ -55,7 +56,106 @@ export interface PostSummary {
   };
   possibly_sensitive: boolean | null;
   media_count: number;
+  /** `null` when the post does not quote another post. */
+  quote: QuotedPost | null;
   notice: string;
+}
+
+export const QUOTE_UNAVAILABLE_REASONS = [
+  "deleted",
+  "suspended",
+  "private",
+  "blocked",
+  "unavailable",
+] as const;
+export type QuoteUnavailableReason = (typeof QUOTE_UNAVAILABLE_REASONS)[number];
+
+export type QuotedPost =
+  | {
+      available: true;
+      id: string;
+      /** A standard x.com / twitter.com post URL that get_post and get_post_media accept. */
+      url: string | null;
+      text: string;
+      created_at: string;
+      created_timestamp: number;
+      lang: string | null;
+      author: { id: string; name: string | null; screen_name: string };
+      possibly_sensitive: boolean | null;
+      media_count: number;
+    }
+  | { available: false; reason: QuoteUnavailableReason };
+
+/** Map a tombstone's reason onto the known list, treating any other value as "unavailable". */
+function unavailableReason(value: unknown): QuoteUnavailableReason {
+  return QUOTE_UNAVAILABLE_REASONS.find((reason) => reason === value) ?? "unavailable";
+}
+
+/**
+ * Summarize the quoted post with the same checks as the main post: a status from X with
+ * a digit-only ID, a public author and the required fields (text, URL, dates, author ID
+ * and screen name). Anything else, including a
+ * tombstone, is reported as unavailable without any of its content. A post that the quoted
+ * post quotes in turn is never expanded or reported: FxTwitter can leave it out of this response.
+ */
+export function toQuotedPost(quote: unknown): QuotedPost | null {
+  if (quote === undefined || quote === null) {
+    return null;
+  }
+  if (!isRecord(quote)) {
+    return { available: false, reason: "unavailable" };
+  }
+  if (quote.type === "tombstone") {
+    return { available: false, reason: unavailableReason(quote.reason) };
+  }
+
+  const author = quote.author;
+  if (
+    quote.type !== "status" ||
+    quote.provider !== "twitter" ||
+    typeof quote.id !== "string" ||
+    !/^[0-9]{1,19}$/.test(quote.id) ||
+    !isRecord(author) ||
+    author.protected !== false ||
+    typeof quote.text !== "string" ||
+    typeof quote.url !== "string" ||
+    typeof quote.created_at !== "string" ||
+    typeof quote.created_timestamp !== "number" ||
+    !Number.isFinite(quote.created_timestamp) ||
+    typeof author.id !== "string" ||
+    typeof author.screen_name !== "string"
+  ) {
+    return { available: false, reason: "unavailable" };
+  }
+
+  // Only pass on a URL that the tools accept and that points at the same post, without
+  // its query or fragment.
+  let url: string | null = null;
+  const parsed = parsePostUrl(quote.url);
+  if (parsed.ok && parsed.id === quote.id) {
+    const standard = new URL(quote.url.trim());
+    standard.search = "";
+    standard.hash = "";
+    url = standard.toString();
+  }
+
+  return {
+    available: true,
+    id: quote.id,
+    url,
+    text: quote.text,
+    created_at: quote.created_at,
+    created_timestamp: quote.created_timestamp,
+    lang: pickString(quote.lang),
+    author: {
+      id: author.id,
+      name: pickString(author.name),
+      screen_name: author.screen_name,
+    },
+    possibly_sensitive:
+      typeof quote.possibly_sensitive === "boolean" ? quote.possibly_sensitive : null,
+    media_count: mediaItems(quote).length,
+  };
 }
 
 export function toPostSummary(id: string, status: FxStatus): PostSummary {
@@ -92,6 +192,7 @@ export function toPostSummary(id: string, status: FxStatus): PostSummary {
     possibly_sensitive:
       typeof status.possibly_sensitive === "boolean" ? status.possibly_sensitive : null,
     media_count: mediaItems(status).length,
+    quote: toQuotedPost(status.quote),
     notice: AVAILABILITY_NOTICE,
   };
 }

@@ -79,3 +79,36 @@ export function tombstonePayload(): Record<string, unknown> {
     },
   };
 }
+
+export const QUOTED_POST_ID = "1111111111111111111";
+export const QUOTED_POST_URL = `https://x.com/quoted/status/${QUOTED_POST_ID}`;
+
+/** A public quoted post in the shape of FxTwitter's status object, with these fields replaced. */
+export function quotedStatus(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    type: "status",
+    id: QUOTED_POST_ID,
+    url: QUOTED_POST_URL,
+    text: "Quoted text",
+    created_at: "Sun Dec 27 09:00:00 +0000 2026",
+    created_timestamp: 1_798_362_000,
+    lang: "ja",
+    provider: "twitter",
+    possibly_sensitive: false,
+    replies: 0,
+    reposts: 0,
+    quotes: 1,
+    likes: 0,
+    author: {
+      type: "profile",
+      id: "42",
+      name: "Quoted",
+      screen_name: "quoted",
+      protected: false,
+    },
+    media: {
+      all: [{ id: "9", type: "photo", url: "https://pbs.twimg.com/media/quoted.jpg" }],
+    },
+    ...overrides,
+  };
+}
